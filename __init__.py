@@ -1,0 +1,1 @@
+from gdo.payment_stripe.module_payment_stripe import module_payment_stripe

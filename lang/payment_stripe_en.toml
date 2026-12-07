@@ -1,0 +1,6 @@
+module_payment_stripe = "Stripe"
+cfg_stripe_enabled = "Enable Stripe sandbox checkout"
+cfg_stripe_public_base_url = "Public HTTPS base URL"
+msg_stripe_pending = "Stripe payment has not been confirmed yet. Check your orders again shortly."
+err_stripe_checkout = "Stripe checkout could not be opened."
+err_stripe_session_closed = "This Stripe checkout is no longer open. Check your order before attempting another payment."
