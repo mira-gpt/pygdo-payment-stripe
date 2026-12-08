@@ -6,8 +6,8 @@ from gdo.base.Method import Method
 from gdo.payment.GDO_Order import GDO_Order
 from gdo.payment.PaymentJournal import PaymentJournal
 from gdo.payment_stripe.GDO_StripeCheckout import GDO_StripeCheckout
-from gdo.payment_stripe.StripeCheckout import PAYMENT_EVENTS, InvalidCheckout, StripeCheckout
-from gdo.payment_stripe.StripeCheckout import capture_fields, local_capture_id, session_id
+from gdo.payment_stripe.StripeCheckout import FAILURE_EVENTS, PAYMENT_EVENTS, InvalidCheckout, StripeCheckout
+from gdo.payment_stripe.StripeCheckout import capture_fields, local_capture_id, session_id, terminal_unpaid
 from gdo.payment_stripe.audit import audit
 from gdo.payment_stripe.module_payment_stripe import module_payment_stripe
 
@@ -47,32 +47,41 @@ class webhook(Method):
         try:
             settings = module_payment_stripe.instance().settings()
             if not settings:
-                return self.response('disabled', '503 Service Unavailable')
-            key, secret, _ = settings
-            client = StripeCheckout(key)
-            event = client.event(raw, signature, secret)
-            if event.get('livemode') is not False or event.get('account'):
+                return self.response('not_configured', '503 Service Unavailable')
+            environment = settings.environment
+            client = StripeCheckout(settings.api_key, environment)
+            event = client.event(raw, signature, settings.webhook_secret)
+            if event.get('livemode') is not settings.livemode or event.get('account'):
                 raise InvalidCheckout()
-            if event.get('type') not in PAYMENT_EVENTS:
+            event_type = event.get('type')
+            if event_type not in PAYMENT_EVENTS | FAILURE_EVENTS:
                 return self.response('ignored')
-            identifier = session_id(event['data']['object'].get('id'))
+            identifier = session_id(event['data']['object'].get('id'), environment)
             binding = GDO_StripeCheckout.table().get_by_vals({'stripe_session': identifier})
             if binding is None:
-                # The endpoint can receive test-mode events from other apps.
+                # The endpoint can receive events for other apps on this account.
                 return self.response('ignored')
             order_id = binding.gdo_val('stripe_order')
             order = GDO_Order.table().get_by_aid(order_id)
-            if not order or order.gdo_val('order_processor') != 'payment_stripe':
+            if (not order or order.gdo_val('order_processor') != 'payment_stripe'
+                    or order.payment_environment() != environment):
                 raise InvalidCheckout()
             session = await asyncio.to_thread(client.retrieve, identifier, expand=True)
+            if event_type in FAILURE_EVENTS:
+                if not terminal_unpaid(event_type, session, identifier, order, environment):
+                    return self.response('ignored')
+                if order.release_payment_hold('payment_stripe'):
+                    audit('webhook_hold_released', order_id)
+                    return self.response('released')
+                return self.response('ignored')
             if session.get('payment_status') == 'unpaid':
                 audit('webhook_unpaid', order_id)
                 return self.response('pending')
-            charge, created, amount = capture_fields(session, identifier, order)
-            PaymentJournal.record(provider='stripe', environment='sandbox', account='primary',
+            charge, created, amount = capture_fields(session, identifier, order, environment)
+            PaymentJournal.record(provider='stripe', environment=environment, account='primary',
                                   kind='capture', reference=charge, evidence=identifier, amount=amount,
                                   order_id=order_id, occurred_at=created)
-            completed = await order.complete(local_capture_id(charge))
+            completed = await order.complete(local_capture_id(charge), environment=environment)
             if completed:
                 audit('webhook_fulfilled', order_id)
             elif order.gdo_val('order_status') == 'needs_review':

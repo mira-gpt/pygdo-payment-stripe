@@ -30,4 +30,6 @@ class result(Method):
             return self.msg('msg_payment_complete')
         if status == 'needs_review':
             return self.err('err_payment_needs_review')
+        if status == 'cancelled':
+            return self.err('err_stripe_session_closed')
         return self.msg('msg_stripe_pending')
