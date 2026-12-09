@@ -1,6 +1,7 @@
 import asyncio
 import tomllib
 from dataclasses import dataclass
+from decimal import InvalidOperation
 import re
 from pathlib import Path
 
@@ -77,6 +78,15 @@ class module_payment_stripe(PaymentModule):
 
     def payment_environment(self):
         return self.get_config_val('stripe_environment') or 'sandbox'
+
+    def supports_order(self, order):
+        if not super().supports_order(order):
+            return False
+        try:
+            amount_cents(order.gdo_val('order_price'))
+        except (InvalidCheckout, InvalidOperation):
+            return False
+        return True
 
     @staticmethod
     def _bind(order, identifier):

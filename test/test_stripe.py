@@ -65,6 +65,20 @@ def settings(environment='sandbox'):
 
 
 class StripePolicyTest(unittest.TestCase):
+    def test_checkout_only_offers_stripe_for_eligible_orders(self):
+        processor = module_payment_stripe()
+        order = MagicMock()
+        order.payment_environment.return_value = 'sandbox'
+        with patch.object(processor, 'payment_environment', return_value='sandbox'):
+            for value, expected in (('0.49', False), ('0.50', True), ('12.30', True),
+                                    ('1000000.00', False), ('broken', False)):
+                with self.subTest(amount=value):
+                    order.gdo_val.return_value = value
+                    self.assertEqual(expected, processor.supports_order(order))
+            order.gdo_val.return_value = '12.30'
+            order.payment_environment.return_value = 'live'
+            self.assertFalse(processor.supports_order(order))
+
     def test_settings_keep_flat_legacy_keys_for_sandbox_only(self):
         mod = module_payment_stripe()
         with tempfile.TemporaryDirectory() as directory:
